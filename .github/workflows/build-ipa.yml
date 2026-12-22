@@ -1,9 +1,19 @@
 name: Crea IPA
 
+# Parte da sola a ogni modifica, oppure a mano dalla scheda Actions ("Run workflow").
 on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+
+# Una modifica nuova prende il posto della build ancora in corso.
+concurrency:
+  group: ipa
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -13,33 +23,13 @@ jobs:
       - name: Scarica il codice
         uses: actions/checkout@v4
 
-      - name: Prepara i file del progetto
-        run: |
-          ZIP="$(ls -1 *.zip 2>/dev/null | head -n 1 || true)"
-          if [ -n "$ZIP" ]; then
-            echo "Estraggo $ZIP"
-            mkdir -p src
-            unzip -q -o "$ZIP" -d src -x '__MACOSX/*'
-            DIR="$(dirname "$(find src -name project.yml | head -n 1)")"
-          else
-            DIR="."
-          fi
-          if [ ! -f "$DIR/project.yml" ]; then
-            echo "project.yml non trovato: controlla di aver caricato i file del progetto"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-          echo "Progetto in: $DIR"
-
       - name: Installa XcodeGen
         run: brew install xcodegen
 
       - name: Genera il progetto Xcode
-        working-directory: ${{ env.PROJECT_DIR }}
         run: xcodegen generate
 
       - name: Compila l'app senza firma
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -o pipefail
           xcodebuild build \
@@ -56,30 +46,27 @@ jobs:
 
       - name: Mostra gli errori
         if: failure()
-        working-directory: ${{ env.PROJECT_DIR }}
         run: grep -E "error:" build.log | sort -u | head -n 40 || true
 
       - name: Crea il file IPA
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           APP="$(find build/Build/Products -maxdepth 2 -name 'Lettera.app' -type d | head -n 1)"
-          echo "App trovata in: $APP"
-          rm -rf Payload Lettera.ipa
+          test -n "$APP"
           mkdir Payload
           cp -R "$APP" Payload/
-          zip -qry Lettera.ipa Payload
-          ls -lh Lettera.ipa
+          zip -qry Clavis.ipa Payload
+          ls -lh Clavis.ipa
 
       - name: Salva l'IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Lettera-IPA
-          path: ${{ env.PROJECT_DIR }}/Lettera.ipa
+          name: Clavis-IPA
+          path: Clavis.ipa
 
       - name: Salva il log della compilazione
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: ${{ env.PROJECT_DIR }}/build.log
+          path: build.log
           if-no-files-found: ignore

@@ -1,0 +1,279 @@
+import SwiftUI
+
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case accounts, look, reading, writing, alerts, gemini
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .accounts: return "Account"
+        case .look: return "Aspetto"
+        case .reading: return "Lettura"
+        case .writing: return "Scrittura"
+        case .alerts: return "Avvisi"
+        case .gemini: return "Gemini"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .accounts: return "person.crop.circle.fill"
+        case .look: return "paintpalette.fill"
+        case .reading: return "book.fill"
+        case .writing: return "signature"
+        case .alerts: return "bell.fill"
+        case .gemini: return "sparkles"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .accounts: return .blue
+        case .look: return .pink
+        case .reading: return .orange
+        case .writing: return .teal
+        case .alerts: return .red
+        case .gemini: return .purple
+        }
+    }
+}
+
+/// Le impostazioni come schede di vetro: ognuna si allarga e diventa la sua pagina.
+struct SettingsView: View {
+    @EnvironmentObject private var session: Session
+    @AppStorage("theme") private var themeRaw = Theme.blue.rawValue
+    @AppStorage("readingMode") private var readingModeRaw = ReadingMode.chat.rawValue
+    @AppStorage("signature") private var signature = ""
+    @AppStorage(Notifier.enabledKey) private var notifies = false
+    @AppStorage(Gemini.enabledKey) private var hasGemini = false
+    @Namespace private var zoom
+
+    let account: Account
+
+    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                GlassGroup(spacing: 8) {
+                    LazyVGrid(columns: columns, spacing: 14) {
+                        ForEach(Array(SettingsPage.allCases.enumerated()), id: \.element) { item in
+                            NavigationLink(value: item.element) { card(item.element) }
+                                .buttonStyle(PressStyle())
+                                .matchedTransitionSource(id: item.element, in: zoom)
+                                .rising(delay: Double(item.offset) * 0.04)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .background { AuraBackground().ignoresSafeArea() }
+            .navigationTitle("Impostazioni")
+            .navigationDestination(for: SettingsPage.self) { page in
+                SettingsPageView(page: page, account: account)
+                    .navigationTransition(.zoom(sourceID: page, in: zoom))
+            }
+        }
+    }
+
+    private func card(_ page: SettingsPage) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Image(systemName: page.symbol)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .frame(width: 44, height: 44)
+                .background(page.color.gradient, in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(page.title).font(.system(.headline, design: .rounded))
+                Text(detail(page))
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(Color.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .contentShape(Rectangle())
+        .glassy(in: RoundedRectangle(cornerRadius: 26, style: .continuous), isInteractive: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func detail(_ page: SettingsPage) -> String {
+        switch page {
+        case .accounts: return session.accounts.count == 1 ? account.email : "\(session.accounts.count) account"
+        case .look: return Theme.named(themeRaw).title
+        case .reading: return (ReadingMode(rawValue: readingModeRaw) ?? .chat).title
+        case .writing: return signature.trimmed.isEmpty ? "Nessuna firma" : "Firma attiva"
+        case .alerts: return notifies ? "Attivi" : "Spenti"
+        case .gemini: return hasGemini ? "Collegato" : "Da collegare"
+        }
+    }
+}
+
+struct SettingsPageView: View {
+    @EnvironmentObject private var session: Session
+    @AppStorage("readingMode") private var readingModeRaw = ReadingMode.chat.rawValue
+    @AppStorage("loadImages") private var loadImages = true
+    @AppStorage("theme") private var themeRaw = Theme.blue.rawValue
+    @AppStorage("appearance") private var appearanceRaw = Appearance.system.rawValue
+    @AppStorage("showPreviews") private var showPreviews = true
+    @AppStorage("autoTranslate") private var autoTranslate = false
+    @AppStorage(SmartInbox.enabledKey) private var isSmart = true
+    @AppStorage("signature") private var signature = ""
+    @AppStorage(Notifier.enabledKey) private var notifies = false
+    @AppStorage(Notifier.lastCheckKey) private var lastCheck = 0.0
+    @State private var isDenied = false
+    @State private var isAdding = false
+    @State private var removing: Account?
+
+    let page: SettingsPage
+    let account: Account
+
+    private var isRemoving: Binding<Bool> {
+        Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
+    }
+
+    var body: some View {
+        Form { sections }
+            .auraBackground()
+            .animation(.smooth, value: notifies)
+            .navigationTitle(page.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: notifies) { _, on in
+                guard on else { return }
+                Task {
+                    if await !Notifier.requestPermission() {
+                        notifies = false
+                        isDenied = true
+                    }
+                }
+            }
+            .alert("Avvisi bloccati", isPresented: $isDenied) {
+                Button("Apri Impostazioni") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button("Non ora", role: .cancel) { }
+            } message: {
+                Text("Consenti le notifiche di Clavis nelle Impostazioni dell'iPhone, poi riattiva gli avvisi.")
+            }
+            .sheet(isPresented: $isAdding) {
+                SignInView(isAdding: true)
+            }
+            .confirmationDialog(
+                "Togliere questo account da Clavis?", isPresented: isRemoving, titleVisibility: .visible,
+                presenting: removing
+            ) { item in
+                Button("Togli \(item.email)", role: .destructive) {
+                    session.remove(item)
+                }
+            } message: { _ in
+                Text("Le email restano sul server del tuo servizio di posta.")
+            }
+    }
+
+    @ViewBuilder
+    private var sections: some View {
+        switch page {
+        case .accounts: accountSections
+        case .look: lookSections
+        case .reading: readingSections
+        case .writing:
+            Section {
+                TextField("Firma", text: $signature, axis: .vertical).lineLimit(2...8)
+            } footer: {
+                Text("Si aggiunge da sola ai nuovi messaggi.")
+            }
+        case .alerts: alertSections
+        case .gemini: GeminiSettingsSection()
+        }
+    }
+
+    @ViewBuilder
+    private var accountSections: some View {
+        Section {
+            ForEach(session.accounts) { item in
+                Button {
+                    session.activate(item)
+                } label: {
+                    HStack(spacing: 12) {
+                        AvatarView(name: item.email, size: 38)
+                        Text(item.email).foregroundStyle(Color.primary).lineLimit(1)
+                        Spacer()
+                        if item === account { Image(systemName: "checkmark") }
+                    }
+                }
+                .swipeActions {
+                    Button("Togli", role: .destructive) { removing = item }
+                }
+            }
+            Button {
+                isAdding = true
+            } label: {
+                Label("Aggiungi account", systemImage: "plus")
+            }
+        }
+        Section {
+            Button("Togli l'account in uso", role: .destructive) { removing = account }
+        }
+    }
+
+    @ViewBuilder
+    private var lookSections: some View {
+        Section("Colore") { ThemePicker(selection: $themeRaw) }
+        Section {
+            Picker("Tema", selection: $appearanceRaw) {
+                ForEach(Appearance.allCases) { item in
+                    Text(item.title).tag(item.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        Section { Toggle("Anteprima del testo nell'elenco", isOn: $showPreviews) }
+    }
+
+    @ViewBuilder
+    private var readingSections: some View {
+        Section {
+            Toggle("Posta intelligente", isOn: $isSmart)
+        } footer: {
+            Text("Raggruppa le email da leggere: prima le persone, poi notifiche e newsletter.")
+        }
+        Section("Conversazioni come") {
+            Picker("Conversazioni come", selection: $readingModeRaw) {
+                ForEach(ReadingMode.allCases) { mode in
+                    Text(mode.title).tag(mode.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        Section {
+            Toggle("Traduci da sole le email straniere", isOn: $autoTranslate)
+            Toggle("Mostra le immagini nelle email", isOn: $loadImages)
+        } footer: {
+            Text("Le immagini remote possono dire al mittente che hai aperto il messaggio.")
+        }
+    }
+
+    @ViewBuilder
+    private var alertSections: some View {
+        Section {
+            Toggle("Avvisi per le nuove email", isOn: $notifies)
+            if notifies {
+                Button("Manda un avviso di prova") {
+                    Task { await Notifier.test() }
+                }
+                LabeledContent("Ultimo controllo in background") {
+                    Text(lastCheck == 0
+                        ? "Mai"
+                        : Date(timeIntervalSince1970: lastCheck).formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+        } footer: {
+            Text("Con l'app aperta controlla ogni 45 secondi. In background decide iOS: possono passare ore. Se chiudi l'app dal selettore delle app, gli avvisi si fermano finché non la riapri.")
+        }
+    }
+}

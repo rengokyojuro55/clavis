@@ -1,0 +1,8 @@
+build/
+DerivedData/
+*.xcodeproj
+*.ipa
+build.log
+.DS_Store
+Payload/
+Lettera-Info.plist
