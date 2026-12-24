@@ -12,7 +12,7 @@ enum GeminiError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .missingKey: return "Aggiungi prima la chiave di Gemini nelle Impostazioni di Clavis."
+        case .missingKey: return "Collega prima Gemini nelle Impostazioni di Clavis."
         case .badKey(let text):
             return "Google non accetta questa chiave. Controllala o creane una nuova.\n\nDettagli: \(text)"
         case .denied(let text):
@@ -34,7 +34,9 @@ struct GeminiTurn: Identifiable, Hashable {
 
 /// Parla con l'API di Gemini usando la chiave di chi usa l'app. Riceve solo testo e restituisce solo testo.
 enum Gemini {
-    static let enabledKey = "geminiEnabled"
+    /// Vero dopo il consenso a mandare le email a Google. Il nome è nuovo: chi aveva già
+    /// collegato Gemini deve accettare una volta, senza riscrivere la chiave.
+    static let enabledKey = "geminiAccepted"
     private static let service = "app.lettera.gemini"
     /// Il primo nome segue sempre il modello Flash più recente; gli altri servono se non esiste più.
     private static let models = ["gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-lite-latest"]
@@ -58,6 +60,8 @@ enum Gemini {
         SecItemDelete(query as CFDictionary)
     }
 
+    static var hasKey: Bool { loadKey() != nil }
+
     private static func loadKey() -> String? {
         var request = query
         request[kSecReturnData as String] = true
@@ -76,7 +80,9 @@ enum Gemini {
     }
 
     static func ask(_ turns: [GeminiTurn], instructions: String, key: String? = nil) async throws -> String {
-        guard let secret = key ?? loadKey() else { throw GeminiError.missingKey }
+        // Senza consenso non parte niente: la prova della chiave non contiene email.
+        guard key != nil || UserDefaults.standard.bool(forKey: enabledKey), let secret = key ?? loadKey()
+        else { throw GeminiError.missingKey }
         let contents: [[String: Any]] = turns.map { turn in
             ["role": turn.isMine ? "user" : "model", "parts": [["text": turn.text]]]
         }
@@ -308,6 +314,8 @@ struct GeminiChatView: View {
 struct GeminiSettingsSection: View {
     @AppStorage(Gemini.enabledKey) private var isEnabled = false
     @State private var key = ""
+    @State private var hasKey = Gemini.hasKey
+    @State private var isAsking = false
     @State private var isChecking = false
     @State private var errorText: String?
 
@@ -318,14 +326,15 @@ struct GeminiSettingsSection: View {
                     .foregroundStyle(Color.green)
                 Button("Scollega Gemini", role: .destructive) {
                     Gemini.deleteKey()
+                    hasKey = false
                     isEnabled = false
                 }
             } else {
-                SecureField("Chiave API di Gemini", text: $key)
+                SecureField(hasKey ? "Chiave già salvata" : "Chiave API di Gemini", text: $key)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button {
-                    Task { await connect() }
+                    isAsking = true
                 } label: {
                     HStack {
                         Text("Collega")
@@ -333,7 +342,13 @@ struct GeminiSettingsSection: View {
                         if isChecking { ProgressView() }
                     }
                 }
-                .disabled(isChecking || key.trimmed.isEmpty)
+                .disabled(isChecking || !hasKey && key.trimmed.isEmpty)
+                .alert("Mandare le email a Google?", isPresented: $isAsking) {
+                    Button("Accetto") { Task { await connect() } }
+                    Button("Non ora", role: .cancel) { }
+                } message: {
+                    Text("Quando usi Gemini, Clavis manda a Google il testo delle email interessate, con mittente, oggetto e data, e quello che scrivi tu. Non manda password né allegati, e niente parte se non tocchi una funzione di Gemini. Google tratta i dati secondo le condizioni della tua chiave. Puoi scollegarlo quando vuoi.")
+                }
                 Link("Crea una chiave su Google AI Studio", destination: URL(string: "https://aistudio.google.com/apikey")!)
                 if let errorText = errorText {
                     Text(errorText)
@@ -345,7 +360,7 @@ struct GeminiSettingsSection: View {
         } header: {
             Text("Gemini")
         } footer: {
-            Text("Quando usi Gemini, il testo delle email interessate viene mandato a Google. La chiave resta nel Portachiavi.")
+            Text("Facoltativo. Quando usi Gemini, il testo delle email interessate viene mandato a Google. La chiave resta nel Portachiavi.")
         }
     }
 
@@ -354,12 +369,17 @@ struct GeminiSettingsSection: View {
         errorText = nil
         defer { isChecking = false }
         let clean = key.components(separatedBy: .whitespacesAndNewlines).joined()
+        if clean.isEmpty {
+            isEnabled = hasKey
+            return
+        }
         do {
             _ = try await Gemini.ask(
                 [GeminiTurn(isMine: true, text: "Rispondi solo: ok")], instructions: "Rispondi con una parola.", key: clean
             )
             if Gemini.saveKey(clean) {
                 key = ""
+                hasKey = true
                 isEnabled = true
             } else {
                 errorText = "Il Portachiavi non ha salvato la chiave."

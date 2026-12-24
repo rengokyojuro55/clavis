@@ -1,15 +1,32 @@
 import PDFKit
 import SwiftUI
 
+/// Le copie che servono per vedere o condividere un allegato: durano finché è aperto.
 enum AttachmentFile {
+    private static var root: URL { FileManager.default.temporaryDirectory.appendingPathComponent("Allegati") }
+
     /// Il nome arriva dal mittente: niente barre, così il file resta nella sua cartella.
     static func save(_ data: Data, name: String) throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let clean = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
         let file = folder.appendingPathComponent(clean.hasPrefix(".") ? "Allegato" + clean : clean)
-        try data.write(to: file)
+        try data.write(to: file, options: .completeFileProtection)
         return file
+    }
+
+    static func remove(_ file: URL) {
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    /// All'avvio toglie le copie rimaste, comprese quelle delle versioni fino alla 22.
+    static func removeAll() {
+        let files = FileManager.default
+        try? files.removeItem(at: root)
+        let old = (try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        for folder in old where UUID(uuidString: folder.lastPathComponent) != nil {
+            try? files.removeItem(at: folder)
+        }
     }
 }
 
@@ -122,8 +139,10 @@ struct OpenedPDF: Identifiable {
 /// La prima pagina di un PDF dentro l'email; con un tocco si legge tutto.
 struct PDFCard: View {
     @State private var page: UIImage?
-    @State private var pdf: OpenedPDF?
+    @State private var pdf: PDFDocument?
+    @State private var data: Data?
     @State private var reading: OpenedPDF?
+    @State private var copy: URL?
     @State private var isLoading = false
     @State private var errorText: String?
     @Namespace private var zoom
@@ -138,7 +157,7 @@ struct PDFCard: View {
         Button {
             Task {
                 await prepare()
-                reading = pdf
+                read()
             }
         } label: {
             VStack(spacing: 0) {
@@ -174,14 +193,14 @@ struct PDFCard: View {
         .task {
             if item.size < PDFCard.automaticSize, !NetworkMonitor.shared.isExpensive { await prepare() }
         }
-        .sheet(item: $reading) { opened in
+        .sheet(item: $reading, onDismiss: removeCopy) { opened in
             PDFReader(name: item.name, pdf: opened)
                 .navigationTransition(.zoom(sourceID: "pdf", in: zoom))
         }
     }
 
     private var caption: String {
-        guard let count = pdf?.document.pageCount else { return "Tocca per leggere" }
+        guard let count = pdf?.pageCount else { return "Tocca per leggere" }
         return (count == 1 ? "1 pagina" : "\(count) pagine") + " · Tocca per leggere"
     }
 
@@ -191,16 +210,34 @@ struct PDFCard: View {
         errorText = nil
         defer { isLoading = false }
         do {
-            let data = try await load(item)
-            guard let document = PDFDocument(data: data) else {
+            let content = try await load(item)
+            guard let document = PDFDocument(data: content) else {
                 errorText = "Questo PDF non si può leggere."
                 return
             }
-            pdf = OpenedPDF(url: try AttachmentFile.save(data, name: item.name), document: document)
+            data = content
+            pdf = document
             page = document.page(at: 0)?.thumbnail(of: CGSize(width: 900, height: 1200), for: .cropBox)
         } catch {
             errorText = error.localizedDescription
         }
+    }
+
+    /// La copia su disco serve solo per condividere, quindi nasce quando il PDF si apre.
+    private func read() {
+        guard reading == nil, let pdf = pdf, let data = data else { return }
+        do {
+            let url = try AttachmentFile.save(data, name: item.name)
+            copy = url
+            reading = OpenedPDF(url: url, document: pdf)
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func removeCopy() {
+        if let copy = copy { AttachmentFile.remove(copy) }
+        copy = nil
     }
 }
 

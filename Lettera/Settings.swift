@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case accounts, look, reading, writing, alerts, gemini
+    case accounts, look, reading, writing, alerts, gemini, privacy
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .writing: return "Scrittura"
         case .alerts: return "Avvisi"
         case .gemini: return "Gemini"
+        case .privacy: return "Privacy"
         }
     }
 
@@ -24,6 +25,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .writing: return "signature"
         case .alerts: return "bell.fill"
         case .gemini: return "sparkles"
+        case .privacy: return "hand.raised.fill"
         }
     }
 
@@ -35,6 +37,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .writing: return .teal
         case .alerts: return .red
         case .gemini: return .purple
+        case .privacy: return .green
         }
     }
 }
@@ -108,6 +111,7 @@ struct SettingsView: View {
         case .writing: return signature.trimmed.isEmpty ? "Nessuna firma" : "Firma attiva"
         case .alerts: return notifies ? "Attivi" : "Spenti"
         case .gemini: return hasGemini ? "Collegato" : "Da collegare"
+        case .privacy: return "I tuoi dati"
         }
     }
 }
@@ -115,7 +119,7 @@ struct SettingsView: View {
 struct SettingsPageView: View {
     @EnvironmentObject private var session: Session
     @AppStorage("readingMode") private var readingModeRaw = ReadingMode.chat.rawValue
-    @AppStorage("loadImages") private var loadImages = true
+    @AppStorage(RemoteImages.key) private var loadImages = false
     @AppStorage("theme") private var themeRaw = Theme.blue.rawValue
     @AppStorage("appearance") private var appearanceRaw = Appearance.system.rawValue
     @AppStorage("showPreviews") private var showPreviews = true
@@ -170,9 +174,18 @@ struct SettingsPageView: View {
                 Button("Togli \(item.email)", role: .destructive) {
                     session.remove(item)
                 }
-            } message: { _ in
-                Text("Le email restano sul server del tuo servizio di posta.")
+            } message: { item in
+                Text(removalNote(item))
             }
+    }
+
+    private func removalNote(_ item: Account) -> String {
+        let note = "Le email restano sul server del tuo servizio di posta."
+        switch Outbox.shared.count(of: item.email) {
+        case 0: return note
+        case 1: return note + " C'è un'email non ancora spedita: verrà eliminata."
+        case let count: return note + " Ci sono \(count) email non ancora spedite: verranno eliminate."
+        }
     }
 
     @ViewBuilder
@@ -189,6 +202,7 @@ struct SettingsPageView: View {
             }
         case .alerts: alertSections
         case .gemini: GeminiSettingsSection()
+        case .privacy: PrivacySections()
         }
     }
 
@@ -256,9 +270,9 @@ struct SettingsPageView: View {
             Text("Se è spento, tocca Traduci dentro l'email quando ti serve.")
         }
         Section {
-            Toggle("Mostra le immagini nelle email", isOn: $loadImages)
+            Toggle("Carica sempre le immagini", isOn: $loadImages)
         } footer: {
-            Text("Le immagini remote possono dire al mittente che hai aperto il messaggio.")
+            Text("Se è spento, tocca Carica le immagini dentro l'email. Le immagini scaricate da Internet possono dire al mittente che hai aperto il messaggio.")
         }
     }
 

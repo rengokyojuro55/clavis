@@ -14,4 +14,9 @@ App di posta per iPhone (iOS 18 o più recente), con grafica Liquid Glass da iOS
 - `project.yml`: la descrizione del progetto per XcodeGen.
 - `.github/workflows/build-ipa.yml`: la build che crea l'IPA non firmato.
 
+## Privacy e assistenza
+
+- [Informativa sulla privacy](PRIVACY.md)
+- Per un problema apri una segnalazione nelle [Issues](https://github.com/rengokyojuro55/clavis/issues), senza scrivere password, chiavi o il contenuto delle tue email: la pagina è pubblica.
+
 Password e chiavi non stanno in questo repository: restano nel Portachiavi dell'iPhone.

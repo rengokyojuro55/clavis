@@ -36,6 +36,11 @@ struct SignInView: View {
                         }
                     }
                 }
+                Section {
+                    NavigationLink("Privacy") { PrivacyView() }
+                } footer: {
+                    Text("Clavis non ha un suo server: parla direttamente con il tuo servizio di posta.")
+                }
             }
             .auraBackground()
             .navigationTitle(isAdding ? "Aggiungi account" : "Clavis")

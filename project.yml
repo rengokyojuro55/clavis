@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "22.0"
-    CURRENT_PROJECT_VERSION: "22"
+    MARKETING_VERSION: "23.0"
+    CURRENT_PROJECT_VERSION: "23"
 
 targets:
   Lettera:
@@ -26,6 +26,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIBackgroundModes: [fetch]
+        # Clavis usa solo le connessioni protette di iOS, che Apple non chiede di dichiarare.
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: app.lettera.open
             CFBundleURLSchemes: [lettera]

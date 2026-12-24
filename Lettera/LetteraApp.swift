@@ -7,6 +7,7 @@ struct LetteraApp: App {
     @StateObject private var session = Session()
 
     init() {
+        AttachmentFile.removeAll()
         UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
     }
 

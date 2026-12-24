@@ -116,6 +116,7 @@ final class Session: ObservableObject {
         accounts = all
         account = all.first { $0.email == active } ?? all.first
         if let email = account?.email { Organizer.shared.open(email) }
+        RemoteImages.keepChoice(hasAccounts: !all.isEmpty)
     }
 
     func add(email: String, password: String, server: MailServer) async throws {
@@ -128,6 +129,7 @@ final class Session: ObservableObject {
         guard Keychain.save(all.map { $0.saved }) else {
             throw MailError.server("accesso riuscito, ma il Portachiavi non ha salvato la password")
         }
+        Outbox.shared.welcome(cleanEmail)
         accounts = all
         activate(candidate)
     }
@@ -148,6 +150,7 @@ final class Session: ObservableObject {
         _ = Keychain.save(rest.map { $0.saved })
         Notifier.reset(old.email)
         MailCache.clear(old.email)
+        Outbox.shared.erase(old.email)
         Organizer.shared.erase(old.email)
         accounts = rest
         if account === old {

@@ -60,6 +60,9 @@ struct ConversationView: View {
                 ComposeView(account: account, draft: draft)
             }
             .quickLookPreview($previewURL)
+            .onChange(of: previewURL) { old, _ in
+                if let old = old { AttachmentFile.remove(old) }
+            }
             .sheet(isPresented: $isAsking) {
                 GeminiChatView(
                     title: "Chiedi a Gemini",

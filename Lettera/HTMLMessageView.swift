@@ -1,9 +1,27 @@
 import SwiftUI
 import WebKit
 
-/// Mostra l'HTML di un'email. Le immagini remote si possono bloccare dalle Impostazioni.
+/// Le immagini che l'email scarica da Internet. Chi installa Clavis le vede quando tocca il pulsante,
+/// perché possono dire al mittente che il messaggio è stato aperto.
+enum RemoteImages {
+    static let key = "loadImages"
+
+    /// Fino alla 22 si caricavano sempre: chi usava già Clavis continua a vederle.
+    static func keepChoice(hasAccounts: Bool) {
+        if hasAccounts, UserDefaults.standard.object(forKey: key) == nil {
+            UserDefaults.standard.set(true, forKey: key)
+        }
+    }
+
+    static func isIn(_ html: String) -> Bool {
+        let pattern = #"(?:\b(?:src|srcset|background)\s*=|url\()\s*(?:["']|&quot;|&#39;)?\s*https?:"#
+        return html.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+/// Mostra l'HTML di un'email. Le immagini già dentro l'email si vedono sempre.
 struct HTMLMessageView: View {
-    @AppStorage("loadImages") private var alwaysLoad = true
+    @AppStorage(RemoteImages.key) private var alwaysLoad = false
     @State private var loadOnce = false
 
     let html: String
@@ -12,7 +30,7 @@ struct HTMLMessageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !allowsImages, html.range(of: "<img", options: .caseInsensitive) != nil {
+            if !allowsImages, RemoteImages.isIn(html) {
                 Button("Carica le immagini") {
                     loadOnce = true
                 }

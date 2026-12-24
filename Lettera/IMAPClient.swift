@@ -486,8 +486,9 @@ actor IMAPClient {
         return Int(String(decoding: digits, as: UTF8.self))
     }
 
+    /// Senza a capo, che chiuderebbero il comando e ne aprirebbero un altro.
     private static func quote(_ text: String) -> String {
-        let safe = text
+        let safe = String(String.UnicodeScalarView(text.unicodeScalars.filter { ![0, 10, 13].contains($0.value) }))
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return "\"\(safe)\""

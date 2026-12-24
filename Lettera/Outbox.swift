@@ -31,6 +31,8 @@ final class Outbox: ObservableObject {
     @Published var reopened: ComposeDraft?
     @Published var failure: String?
     private var timer: Task<Void, Never>?
+    /// Gli account tolti: se un loro invio in corso fallisce, l'email non va conservata.
+    private var removed: Set<String> = []
 
     func submit(_ mail: OutgoingMail, draft: ComposeDraft, account: Account) {
         flush()
@@ -57,6 +59,8 @@ final class Outbox: ObservableObject {
         Task {
             do {
                 try await item.account.send(item.mail)
+            } catch where removed.contains(item.account.email) {
+                // L'account non c'è più: dell'email non deve restare niente.
             } catch {
                 keep(Waiting(
                     mail: item.mail, draft: item.draft, email: item.account.email,
@@ -103,7 +107,28 @@ final class Outbox: ObservableObject {
         save()
     }
 
+    /// Quante email di un account non sono ancora partite.
+    func count(of email: String) -> Int {
+        waiting.filter { $0.email == email }.count + (pending?.account.email == email ? 1 : 0)
+    }
+
+    /// Togliendo un account spariscono anche le sue email non partite.
+    func erase(_ email: String) {
+        removed.insert(email)
+        if pending?.account.email == email {
+            timer?.cancel()
+            withAnimation { pending = nil }
+        }
+        withAnimation { waiting.removeAll { $0.email == email } }
+        save()
+    }
+
+    func welcome(_ email: String) {
+        removed.remove(email)
+    }
+
     private func keep(_ item: Waiting) {
+        if removed.contains(item.email) { return }
         if let index = waiting.firstIndex(where: { $0.id == item.id }) {
             waiting[index] = item
         } else {
