@@ -6,13 +6,14 @@ permissions:
   contents: read
 jobs:
   app:
-    strategy: {fail-fast: false, matrix: {v: [vecchia, nuova]}}
-    runs-on: macos-26
+    strategy: {fail-fast: false, matrix: {v: [nuova], os: [macos-26, macos-15, macos-latest]}}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
       - run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); export DEVELOPER_DIR=$X/Contents/Developer; xcodebuild -version
           mkdir -p /tmp/q/U /tmp/foto; if [ ${{ matrix.v }} = vecchia ]; then git checkout -q origin/main -- Lettera; fi; cp -R Lettera /tmp/q/A; cd /tmp/q
           sed -i '' 's/^@main$//; s/^@main //' A/LetteraApp.swift
           sed -i '' 's/TranslationSession/FintaSession/g' A/SmartTools.swift
