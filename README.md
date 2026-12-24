@@ -4,8 +4,8 @@ App di posta per iPhone (iOS 18 o più recente), con grafica Liquid Glass da iOS
 
 ## Scaricare l'app
 
-1. Apri la scheda **Actions** e scegli l'ultima build con la spunta verde.
-2. In fondo, in **Artifacts**, scarica **Clavis-IPA**: dentro lo zip c'è `Clavis.ipa`.
+1. Apri le **Release** e scegli l'ultima.
+2. In **Assets** scarica `Clavis.ipa`.
 3. Firmalo e installalo sopra la versione attuale, con lo stesso certificato.
 
 ## Com'è fatta
