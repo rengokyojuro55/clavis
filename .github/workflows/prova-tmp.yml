@@ -1,0 +1,86 @@
+name: Prova temporanea
+on:
+  push:
+    branches: [claude/gifted-wozniak-cxhoex]
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy: {fail-fast: false, matrix: {v: [vecchia, nuova]}}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          mkdir -p /tmp/q/U /tmp/foto; if [ ${{ matrix.v }} = vecchia ]; then git checkout -q origin/main -- Lettera; fi; cp -R Lettera /tmp/q/A; cd /tmp/q
+          sed -i '' 's/^@main$//; s/^@main //' A/LetteraApp.swift
+          sed -i '' 's/TranslationSession/FintaSession/g' A/SmartTools.swift
+          cat > A/Prova.swift <<'SW'
+          import SwiftUI
+          struct FintaSession {
+            struct Configuration: Equatable { var source: Locale.Language?; var target: Locale.Language?; var giro = 0; init(source: Locale.Language?, target: Locale.Language?) { self.source = source; self.target = target }; mutating func invalidate() { giro += 1 } }
+            struct Request { var sourceText: String; var clientIdentifier: String? }
+            struct Response { var targetText: String; var clientIdentifier: String? }
+            func translate(batch: [Request]) -> AsyncThrowingStream<Response, Error> {
+              AsyncThrowingStream { c in Task { try? await Task.sleep(nanoseconds: 5_000_000_000); for r in batch { c.yield(Response(targetText: "TRADOTTO " + r.sourceText, clientIdentifier: r.clientIdentifier)) }; c.finish() } }
+            }
+          }
+          extension View {
+            func translationTask(_ c: FintaSession.Configuration?, action: @escaping (FintaSession) async -> Void) -> some View { task(id: c) { if c != nil { await action(FintaSession()) } } }
+          }
+          func quadro(_ colore: UIColor) -> String { "data:image/png;base64," + UIGraphicsImageRenderer(size: CGSize(width: 160, height: 60)).image { colore.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 160, height: 60)) }.pngData()!.base64EncodedString() }
+          struct Prova: View {
+            let caso = ProcessInfo.processInfo.environment["CASO"] ?? ""
+            @State var m: FullMessage?
+            func email(_ parziale: Bool) -> FullMessage {
+              let testo = "Hello Mario, thank you for your recent order number \(caso). We are happy to confirm that your package will arrive tomorrow morning."
+              let a = "<h2>Hello Mario</h2><p>\(testo)</p>"
+              let h = parziale ? a : a + "<p><img alt=\"Primo\" src=\"\(quadro(.orange))\"></p><p>See you soon in our shop</p><p><img alt=\"Shop > Secondo\" src=\"\(quadro(.systemGreen))\"></p>"
+              let head = MailHeader(id: "INBOX/1", uid: 1, threadID: "1", gmailID: "1", messageID: "<1>", references: "", from: MailAddress(name: "Negozio", email: "shop@example.com"), replyTo: nil, to: [], cc: [], subject: "Order", date: Date(), isRead: true, isFlagged: false, isBulk: true, unsubscribe: nil, hasAttachments: false, preview: "")
+              return FullMessage(header: head, body: MailBody(text: testo, html: h), isPartial: parziale)
+            }
+            var body: some View {
+              Group { if let m { SingleMessageView(message: m, load: { _ in Data() }, open: { _ in }) } }
+                .task { m = email(caso != "intera"); if caso != "intera" { try? await Task.sleep(nanoseconds: 4_000_000_000); m = email(false) } }
+            }
+          }
+          @main struct ProvaApp: App { var body: some Scene { WindowGroup { Prova() } } }
+          SW
+          cat > U/T.swift <<'SW'
+          import XCTest
+          final class T: XCTestCase {
+            func shot(_ n: String) { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/foto/\(n).png")) }
+            func stato(_ app: XCUIApplication, _ n: String) {
+              let w = app.webViews.firstMatch
+              let t = w.staticTexts.allElementsBoundByIndex.map { $0.label }
+              print("PASSO ${{ matrix.v }} \(n) immagini=\(w.images.allElementsBoundByIndex.map { $0.label }) tradotte=\(t.filter { $0.contains("TRADOTTO") }.count)/\(t.count) codice=\(t.filter { $0.contains("base64") }.count) pulsante=\(app.buttons.allElementsBoundByIndex.map { $0.label }.filter { ["Traduci", "Testo originale"].contains($0) })"); shot(n)
+            }
+            func apri(_ caso: String, _ auto: Bool) -> XCUIApplication {
+              let app = XCUIApplication(); app.launchEnvironment["CASO"] = caso
+              if auto { app.launchArguments = ["-translatesAlone", "YES", "-autoTranslate", "YES"] }
+              app.launch(); return app
+            }
+            func testIntera() {
+              let app = apri("intera", false); sleep(8); stato(app, "1apertura")
+              app.buttons["Traduci"].firstMatch.tap(); sleep(9); stato(app, "2tradotta")
+              app.buttons["Testo originale"].firstMatch.tap(); sleep(2); stato(app, "3originale")
+            }
+            func testManualeMeta() { let app = apri("meta", false); app.buttons["Traduci"].firstMatch.tap(); sleep(18); stato(app, "4meta") }
+            func testAutomatica() { let app = apri("auto", true); sleep(20); stato(app, "5auto") }
+          }
+          SW
+          cat > project.yml <<'YY'
+          name: Q
+          options: {deploymentTarget: {iOS: "18.0"}}
+          settings: {CODE_SIGNING_ALLOWED: "NO", SWIFT_VERSION: "5.0", GENERATE_INFOPLIST_FILE: "YES"}
+          targets:
+            P: {type: application, platform: iOS, sources: [A], settings: {PRODUCT_BUNDLE_IDENTIFIER: prova.clavis, INFOPLIST_KEY_UILaunchScreen_Generation: "YES"}}
+            U: {type: bundle.ui-testing, platform: iOS, sources: [U], dependencies: [{target: P}], settings: {PRODUCT_BUNDLE_IDENTIFIER: prova.clavis.ui, TEST_TARGET_NAME: P}}
+          schemes: {P: {build: {targets: {P: all, U: [test]}}, test: {targets: [U]}}}
+          YY
+          ID=$(xcrun simctl list devices available | grep -E "iPhone 1[67]" | head -1 | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot $ID &
+          which xcodegen || brew install xcodegen
+          xcodegen generate && xcodebuild test -project Q.xcodeproj -scheme P -destination "id=$ID" -derivedDataPath b > /tmp/t.log 2>&1 || true
+          grep -E "error:|PASSO|TEST" /tmp/t.log | head -30
+          for f in /tmp/foto/*.png; do sips -Z 900 -s format jpeg $f --out $f.jpg > /dev/null; echo "IMG_$(basename $f .png):$(base64 -i $f.jpg | tr -d '\n')"; done
