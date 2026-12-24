@@ -18,7 +18,11 @@ enum Notifier {
     static let taskID = "app.lettera.refresh"
     static let enabledKey = "notifyNewMail"
     static let lastCheckKey = "lastBackgroundCheck"
+    /// Quanti account non hanno risposto all'ultimo controllo.
+    static let failuresKey = "lastCheckFailures"
     private static let lastKey = "lastSeenUID"
+    /// iOS concede circa 30 secondi: ci si ferma prima, così il controllo finisce sempre bene.
+    private static let maximumSeconds: UInt64 = 22
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
@@ -37,7 +41,8 @@ enum Notifier {
     static func remember(_ headers: [MailHeader], account: String) {
         let key = lastKey + "." + account
         let newest = Int(headers.map { $0.uid }.max() ?? 0)
-        if newest > UserDefaults.standard.integer(forKey: key) {
+        // Anche una casella vuota si ricorda, altrimenti la prima email che arriva non avvisa.
+        if UserDefaults.standard.object(forKey: key) == nil || newest > UserDefaults.standard.integer(forKey: key) {
             UserDefaults.standard.set(newest, forKey: key)
         }
     }
@@ -48,9 +53,10 @@ enum Notifier {
 
     /// Avvisa per i messaggi arrivati dopo l'ultimo già visto. Dice se ce n'erano.
     static func announce(_ headers: [MailHeader], account: String) async -> Bool {
-        let last = UserDefaults.standard.integer(forKey: lastKey + "." + account)
-        remember(headers, account: account)
-        if last == 0 { return false }
+        guard let last = UserDefaults.standard.object(forKey: lastKey + "." + account) as? Int else {
+            remember(headers, account: account)
+            return false
+        }
         let fresh = headers.filter { Int($0.uid) > last }
         if isEnabled {
             for header in fresh where !header.isRead {
@@ -61,6 +67,8 @@ enum Notifier {
                 )
             }
         }
+        // Dopo gli avvisi: se iOS ferma l'app prima, al prossimo controllo si riprova.
+        remember(headers, account: account)
         return !fresh.isEmpty
     }
 
@@ -80,18 +88,47 @@ enum Notifier {
         await post(id: "test", title: "Clavis", body: "Gli avvisi funzionano.", trigger: trigger)
     }
 
-    /// Il controllo in background, quando iOS lo concede.
-    static func check() async {
+    /// Il controllo in background, quando iOS lo concede o quando lo chiede Comandi Rapidi.
+    /// Gli account si controllano insieme: uno che non risponde non ferma gli altri.
+    static func check(minimumGap: TimeInterval = 0) async {
         schedule()
         guard isEnabled else { return }
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
-        for saved in Keychain.load() {
-            let client = IMAPClient(saved)
-            let result = try? await client.headers(in: .inbox, limit: 20)
-            await client.disconnect()
-            if let headers = result?.headers {
-                _ = await announce(headers, account: saved.email)
+        let store = UserDefaults.standard
+        let now = Date().timeIntervalSince1970
+        let elapsed = now - store.double(forKey: lastCheckKey)
+        if elapsed >= 0, elapsed < minimumGap { return }
+        store.set(now, forKey: lastCheckKey)
+
+        let saved = Keychain.load()
+        if saved.isEmpty { return }
+        let clients = saved.map { IMAPClient($0) }
+        let (answers, sender) = AsyncStream<Bool>.makeStream()
+        let work = zip(saved, clients).map { account, client in
+            Task {
+                let result = try? await client.headers(in: .inbox, limit: 20)
+                if let headers = result?.headers, !Task.isCancelled {
+                    _ = await announce(headers, account: account.email)
+                }
+                sender.yield(result != nil)
+                await client.disconnect()
             }
+        }
+        let limit = Task {
+            try? await Task.sleep(nanoseconds: maximumSeconds * 1_000_000_000)
+            sender.finish()
+        }
+        var answered = 0
+        var good = 0
+        for await isGood in answers {
+            answered += 1
+            if isGood { good += 1 }
+            if answered == saved.count { break }
+        }
+        limit.cancel()
+        store.set(saved.count - good, forKey: failuresKey)
+        if answered < saved.count {
+            work.forEach { $0.cancel() }
+            for client in clients { await client.disconnect() }
         }
     }
 

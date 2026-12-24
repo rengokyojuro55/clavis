@@ -128,6 +128,9 @@ struct SettingsPageView: View {
     @AppStorage("signature") private var signature = ""
     @AppStorage(Notifier.enabledKey) private var notifies = false
     @AppStorage(Notifier.lastCheckKey) private var lastCheck = 0.0
+    @AppStorage(Notifier.failuresKey) private var failures = 0
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var canRefresh = true
     @State private var isDenied = false
     @State private var isAdding = false
     @State private var removing: Account?
@@ -284,14 +287,41 @@ struct SettingsPageView: View {
                 Button("Manda un avviso di prova") {
                     Task { await Notifier.test() }
                 }
+                if !canRefresh {
+                    Button("Accendi l'aggiornamento in background") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                }
                 LabeledContent("Ultimo controllo in background") {
                     Text(lastCheck == 0
                         ? "Mai"
                         : Date(timeIntervalSince1970: lastCheck).formatted(date: .abbreviated, time: .shortened))
                 }
+                if lastCheck > 0, failures > 0 {
+                    Text(failures == 1 ? "Un account non ha risposto." : "\(failures) account non hanno risposto.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.red)
+                }
             }
         } footer: {
-            Text("Con l'app aperta controlla ogni 45 secondi. In background decide iOS: possono passare ore. Se chiudi l'app dal selettore delle app, gli avvisi si fermano finché non la riapri.")
+            Text("Con l'app aperta controlla ogni 45 secondi. In background decide iOS: possono passare ore. Se chiudi l'app dal selettore delle app, iOS smette di controllare finché non la riapri.")
+        }
+        .onChange(of: scenePhase, initial: true) { _, _ in
+            canRefresh = UIApplication.shared.backgroundRefreshStatus == .available
+        }
+        if notifies {
+            Section {
+                Text("1. In Comandi Rapidi apri Automazione e tocca +.")
+                Text("2. Scegli App, seleziona quelle che apri spesso, poi Viene aperta ed Esegui immediatamente.")
+                Text("3. Tocca Avanti, cerca Clavis e scegli Controlla la posta.")
+                Link("Apri Comandi Rapidi", destination: URL(string: "shortcuts://")!)
+            } header: {
+                Text("Avvisi più frequenti")
+            } footer: {
+                Text("Ogni volta che apri una di quelle app, Clavis controlla la posta senza aprirsi, al massimo ogni 3 minuti. Puoi aggiungere altre automazioni, per esempio a un'ora precisa.")
+            }
         }
     }
 }
