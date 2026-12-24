@@ -52,6 +52,7 @@ jobs:
           import UserNotifications
           @main struct ProvaApp: App {
             @StateObject var session = Session()
+            init() { UNUserNotificationCenter.current().delegate = NotificationPresenter.shared }
             var body: some Scene { WindowGroup { if ProcessInfo.processInfo.environment["CASO"] == "schermo" { NavigationStack { SettingsPageView(page: .alerts, account: Account(SavedAccount(email: "a@x.it", password: "p", server: .gmail))) }.environmentObject(session) } else { Prova() } } }
           }
           struct Prova: View {
@@ -65,8 +66,9 @@ jobs:
               let conti = [("muta", 9994), ("piena", 9993), ("vuota", 9995)].map { SavedAccount(email: $0.0 + "@x.it", password: "p", server: MailServer(imapHost: "localhost", imapPort: UInt16($0.1), smtpHost: "localhost")) }
               for c in conti { Notifier.reset(c.email) }
               r.append("permesso=\(permesso) salvati=\(Keychain.save(conti))")
-              func giro(_ n: String) async { let t = Date(); await Notifier.check(); let s = Int(Date().timeIntervalSince(t)); try? await Task.sleep(nanoseconds: 1_500_000_000); r.append("\(n) secondi=\(s) falliti=\(d.integer(forKey: "lastCheckFailures")) avvisi=\(await avvisi())") }
+              func giro(_ n: String) async { let t = Date(); await Notifier.check(); let s = Int(Date().timeIntervalSince(t)); try? await Task.sleep(nanoseconds: 1_500_000_000); r.append("\(n) secondi=\(s) falliti=\(d.integer(forKey: "lastCheckFailures")) avvisi=\(await avvisi()) visti=\(["piena", "vuota"].map { d.object(forKey: "lastSeenUID." + $0 + "@x.it") as? Int ?? -1 })") }
               await giro("primo"); await giro("secondo")
+              UNUserNotificationCenter.current().removeAllDeliveredNotifications()
               _ = Keychain.save(Array(conti.dropFirst())); await giro("senza muta")
               await extra(&r)
               return r.joined(separator: "\n")
