@@ -63,10 +63,16 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 }
 
+/// Se tradurre da sé le email straniere. Di partenza è spento: si traduce con il pulsante.
+/// Il nome è nuovo apposta, così chi l'aveva acceso in passato riparte dal pulsante.
+enum AutoTranslation {
+    static let key = "translatesAlone"
+}
+
 /// I pulsanti Traduci, Riassumi e Ascolta di un messaggio.
 struct SmartTools<Extra: View>: View {
     @AppStorage(Gemini.enabledKey) private var hasGemini = false
-    @AppStorage("autoTranslate") private var autoTranslate = false
+    @AppStorage(AutoTranslation.key) private var autoTranslate = false
     @ObservedObject private var speaker = Speaker.shared
     @State private var language: String?
     @State private var configuration: TranslationSession.Configuration?
@@ -75,17 +81,22 @@ struct SmartTools<Extra: View>: View {
     @State private var summary: String?
     @State private var spokenTranslation: String?
     @State private var errorText: String?
+    /// L'email com'è adesso: durante una traduzione può arrivare il resto, immagini comprese.
+    @State private var latest = ""
 
     let text: String
     /// La pagina originale: se c'è si traduce quella, e la traduzione è una pagina con la stessa grafica.
     var html: String?
+    /// Vero finché il resto dell'email si sta scaricando.
+    var isPartial = false
     @Binding var translation: String?
     /// Altri pulsanti da mettere nella stessa fila.
     @ViewBuilder let extra: () -> Extra
 
     private var source: String { html ?? text }
     private var spoken: String { spokenTranslation ?? text }
-    private var isForeign: Bool { language != nil && language != "it" }
+    /// Se la lingua non è chiara il pulsante c'è lo stesso: la riconosce il traduttore.
+    private var canTranslate: Bool { !text.isEmpty && language != "it" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -105,7 +116,7 @@ struct SmartTools<Extra: View>: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    if isForeign { translateButton }
+                    if canTranslate { translateButton }
                     if Summarizer.isAvailable || hasGemini, text.count > 300 { summaryButton }
                     if !text.isEmpty {
                         Button {
@@ -123,16 +134,23 @@ struct SmartTools<Extra: View>: View {
             }
             .scrollClipDisabled()
         }
-        .task(id: text) {
+        .onChange(of: source, initial: true) { old, new in
+            latest = new
+            // Una traduzione dell'email incompleta coprirebbe le immagini appena arrivate: si rifà.
+            if old != new, translation != nil, !isTranslating {
+                translation = nil
+                translate()
+            }
+        }
+        .task(id: "\(isPartial)" + text) {
             let recognizer = NLLanguageRecognizer()
             recognizer.processString(String(text.prefix(2000)))
             language = recognizer.dominantLanguage?.rawValue
-            if autoTranslate, isForeign, translation == nil { translate() }
+            if autoTranslate, !isPartial, language != nil, canTranslate, translation == nil { translate() }
         }
         .onChange(of: translation, initial: true) { _, value in
             spokenTranslation = html == nil ? value : value.map { MIMEParser.plainText(fromHTML: $0) }
         }
-        .onChange(of: html) { _, _ in translation = nil }
         .translationTask(configuration) { session in
             await run(session)
         }
@@ -176,19 +194,20 @@ struct SmartTools<Extra: View>: View {
     }
 
     private func translate() {
-        guard let language = language, !isTranslating else { return }
+        if isTranslating { return }
         errorText = nil
         isTranslating = true
         Task {
-            if let saved = await MailCache.translation(of: source) {
+            let original = latest
+            if let saved = await MailCache.translation(of: original), original == latest {
                 translation = saved
                 isTranslating = false
                 return
             }
-            if configuration == nil {
+            let from = language.map { Locale.Language(identifier: $0) }
+            if configuration == nil || configuration?.source != from {
                 configuration = TranslationSession.Configuration(
-                    source: Locale.Language(identifier: language),
-                    target: Locale.Language(identifier: "it")
+                    source: from, target: Locale.Language(identifier: "it")
                 )
             } else {
                 configuration?.invalidate()
@@ -198,10 +217,13 @@ struct SmartTools<Extra: View>: View {
 
     /// Traduce le frasi e le rimette al loro posto. Il testo compare man mano, la pagina tutta insieme.
     private func run(_ session: TranslationSession) async {
-        defer { isTranslating = false }
-        let original = source
-        var document = html.map { Translatable(html: $0) } ?? Translatable(text: text)
-        if document.phrases.isEmpty { return }
+        let original = latest
+        let isPage = html != nil
+        var document = isPage ? Translatable(html: original) : Translatable(text: original)
+        if document.phrases.isEmpty {
+            isTranslating = false
+            return
+        }
         let requests = document.phrases.enumerated().map { item in
             TranslationSession.Request(sourceText: item.element.text, clientIdentifier: String(item.offset))
         }
@@ -211,13 +233,20 @@ struct SmartTools<Extra: View>: View {
                 guard let index = response.clientIdentifier.flatMap({ Int($0) }) else { continue }
                 document.replace(index, with: response.targetText)
                 done += 1
-                if html == nil, done == 1 || done % 4 == 0 { translation = document.result }
+                if !isPage, original == latest, done == 1 || done % 4 == 0 { translation = document.result }
             }
             let whole = document.result
             await MailCache.saveTranslation(whole, of: original)
-            // Nel frattempo può essere arrivato il resto di un'email scaricata a metà.
-            translation = original == source ? whole : nil
+            isTranslating = false
+            if original == latest {
+                translation = whole
+            } else {
+                // Nel frattempo è arrivato il resto dell'email: si traduce quella completa.
+                translation = nil
+                translate()
+            }
         } catch {
+            isTranslating = false
             translation = nil
             errorText = "Traduzione non riuscita. La lingua potrebbe non essere supportata o non ancora scaricata."
         }
@@ -274,7 +303,7 @@ struct SingleMessageView: View {
                     .font(.system(.title3, design: .rounded, weight: .bold))
                     .lineLimit(2)
                 MessageHeading(message: message)
-                SmartTools(text: message.body.text, html: message.body.html, translation: $translation) {
+                SmartTools(text: message.body.text, html: message.body.html, isPartial: message.isPartial, translation: $translation) {
                     if message.body.html?.range(of: "<a ", options: .caseInsensitive) != nil {
                         Button {
                             showsLinks = true

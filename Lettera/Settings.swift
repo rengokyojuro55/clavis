@@ -119,7 +119,7 @@ struct SettingsPageView: View {
     @AppStorage("theme") private var themeRaw = Theme.blue.rawValue
     @AppStorage("appearance") private var appearanceRaw = Appearance.system.rawValue
     @AppStorage("showPreviews") private var showPreviews = true
-    @AppStorage("autoTranslate") private var autoTranslate = false
+    @AppStorage(AutoTranslation.key) private var autoTranslate = false
     @AppStorage(SmartInbox.enabledKey) private var isSmart = true
     @AppStorage("signature") private var signature = ""
     @AppStorage(Notifier.enabledKey) private var notifies = false
@@ -251,7 +251,11 @@ struct SettingsPageView: View {
             .pickerStyle(.segmented)
         }
         Section {
-            Toggle("Traduci da sole le email straniere", isOn: $autoTranslate)
+            Toggle("Traduci automaticamente", isOn: $autoTranslate)
+        } footer: {
+            Text("Se è spento, tocca Traduci dentro l'email quando ti serve.")
+        }
+        Section {
             Toggle("Mostra le immagini nelle email", isOn: $loadImages)
         } footer: {
             Text("Le immagini remote possono dire al mittente che hai aperto il messaggio.")

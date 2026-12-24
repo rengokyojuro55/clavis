@@ -540,7 +540,7 @@ struct MessageRow: View {
             HStack(spacing: 8) { textButtons }.buttonStyle(ChipStyle())
         } else {
             LinkList(message: message)
-            SmartTools(text: short, translation: $translation) { textButtons }
+            SmartTools(text: short, isPartial: message.isPartial, translation: $translation) { textButtons }
         }
     }
 
@@ -573,7 +573,7 @@ struct OriginalView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                SmartTools(text: message.body.text, html: message.body.html, translation: $translation) { }
+                SmartTools(text: message.body.text, html: message.body.html, isPartial: message.isPartial, translation: $translation) { }
                     .padding(12)
                 HTMLMessageView(html: translation ?? message.body.html ?? "")
             }

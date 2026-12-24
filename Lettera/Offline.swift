@@ -87,13 +87,16 @@ enum MailCache {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Il numero cambia quando cambia il modo di tradurre, così le traduzioni vecchie non tornano.
+    private static func translationKey(_ text: String) -> String { key("2|" + text) }
+
     static func saveTranslation(_ translation: String, of text: String) async {
-        write([translation], to: file("traduzioni", key(text)))
+        write([translation], to: file("traduzioni", translationKey(text)))
         prune("traduzioni", "comune", maximum: maximumFiles)
     }
 
     static func translation(of text: String) async -> String? {
-        read([String].self, from: file("traduzioni", key(text)))?.first
+        read([String].self, from: file("traduzioni", translationKey(text)))?.first
     }
 
     // Gli allegati già aperti non si riscaricano.
